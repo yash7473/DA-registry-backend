@@ -22,6 +22,7 @@ from datetime import date
 from openg2p_registry_core.services import G2PRegisterDomainService
 from sqlalchemy import text
 
+from ... import email_uniqueness
 from . import import_approval_workflow
 from .domain_validation_utils import as_int, parse_date, validation_error
 from .ethiopian_calendar import gregorian_to_ethiopic
@@ -104,6 +105,7 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
             self._clear_hidden_fields(record, sections)
             self._validate_required(record, sections)
             await self._validate_reports_to(record)
+            await self._check_email_unique(record)
 
     # ------------------------------------------------------------ validation --
     @staticmethod
@@ -237,6 +239,19 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
         joined = parse_date(record.get("joined_date"))
         if joined is not None and joined > date.today():
             validation_error("Joining date: the date is in the future. Enter today or an earlier date.")
+
+    @staticmethod
+    async def _check_email_unique(record: dict) -> None:
+        """One email, one person: refuse an email that an active record or a
+        live submission of any register of people already holds (see
+        email_uniqueness)."""
+        email = record.get("email")
+        if not email:
+            return
+        registered, other = await email_uniqueness.find_email_owner(email, str(record.get("internal_record_id") or ""))
+        message = email_uniqueness.duplicate_message(email, registered, other)
+        if message:
+            validation_error(message)
 
     @staticmethod
     async def _validate_reports_to(record: dict) -> None:

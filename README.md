@@ -87,6 +87,15 @@ one file that race each other are caught again at approval (the approver sees
 the duplicate in the submission's deduplication results) and finally by the
 unique index on active register rows.
 
+One email, one person, across the DA and the Staff registers (`email_uniqueness.py`): an email is a person's sign-in,
+and Keycloak keeps one account per email. A save (web form, file import, DA Services push, change request) is refused
+when the email already belongs to an active record of either register, or to a submission of either register that is
+waiting for approval, with the reason ("Email … is already registered as DA-…" or "… as STAFF-…"). A draft, a rejected
+submission and a record that is no longer active do not hold an email, and capitals and spaces make no difference. The
+form is asked again when it is sent for approval, and two submits of one email take turns, so of two drafts or two rows
+of one file with the same email only the first goes on. Each register table also has a unique index on the emails of
+its active records; it is left out, with a warning at startup, where active records already share an email.
+
 ## The Staff register
 
 A second register of the same registry: the staff of the Ministry of Agriculture

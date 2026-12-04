@@ -30,7 +30,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from . import intake_da_id, qualification_sync
+from . import email_uniqueness, intake_da_id, qualification_sync
 from .geo_codes import GEO_NAME_KEYS
 
 _logger = logging.getLogger("da-startup-migration")
@@ -151,6 +151,7 @@ async def read_catalog(conn) -> dict:
     """Columns (with defaults), indexes and triggers of the tables these steps
     touch. Catalog reads only: no lock on the tables themselves."""
     tables = list(DA_TABLES) + [OUTGOING_TOPICS, RAW_PAYLOADS] + sorted({table for table, _n, _s in TRIGGERS})
+    tables += [r.register_table for r in email_uniqueness.REGISTERS if r.register_table not in tables]
     columns: dict[str, dict] = {}
     rows = await conn.execute(
         text(
@@ -183,6 +184,14 @@ async def read_catalog(conn) -> dict:
     return {"columns": columns, "indexes": indexes, "triggers": triggers}
 
 
+def email_index_ddl(register: email_uniqueness.Register) -> str:
+    return (
+        f'CREATE UNIQUE INDEX IF NOT EXISTS "{register.index}" ON "public"."{register.register_table}" '
+        f"(({email_uniqueness.EMAIL_KEY_SQL})) "
+        "WHERE record_status = 'ACTIVE' AND email IS NOT NULL AND btrim(email) <> ''"
+    )
+
+
 async def _plan(conn) -> list[str]:
     catalog = await read_catalog(conn)
     plan = pending_ddl(catalog)
@@ -211,6 +220,33 @@ async def _plan(conn) -> list[str]:
                 f'CREATE UNIQUE INDEX IF NOT EXISTS "{FAYDA_INDEX}" ON "public"."g2p_register_das" '
                 '("foundational_id") WHERE record_status = \'ACTIVE\' AND foundational_id IS NOT NULL'
             )
+    # The same last line of defence for "one email, one person", on each
+    # register of people (email_uniqueness). An index covers one table: an
+    # email shared between two registers is stopped by the check at save time
+    # only. Skipped where active records already share an email.
+    for register in email_uniqueness.REGISTERS:
+        table = register.register_table
+        if "email" not in catalog["columns"].get(table, {}) or register.index in catalog["indexes"]:
+            continue
+        shared = (
+            await conn.execute(
+                text(
+                    f'SELECT COUNT(*) FROM (SELECT 1 FROM "public"."{table}" '
+                    "WHERE record_status = 'ACTIVE' AND email IS NOT NULL AND btrim(email) <> '' "
+                    f"GROUP BY {email_uniqueness.EMAIL_KEY_SQL} HAVING COUNT(*) > 1) shared"
+                )
+            )
+        ).scalar_one()
+        if shared:
+            # The emails themselves are not logged: they are personal data.
+            _logger.warning(
+                "Not adding the unique email index on %s: %s emails are shared by active records. "
+                "Resolve them and restart.",
+                table,
+                shared,
+            )
+        else:
+            plan.append(email_index_ddl(register))
     return plan
 
 

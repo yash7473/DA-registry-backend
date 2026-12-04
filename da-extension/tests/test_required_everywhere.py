@@ -237,8 +237,14 @@ class TestIntakeService(unittest.IsolatedAsyncioTestCase):
     async def test_finalize_complete_submission_passes_for_an_import(self):
         svc = self.service([self.section("c", CONTACT, "Contact")], payloads=[
             mock.Mock(section_id="c", records=[{"source": "CSV_IMPORT", "mobile_number": "0911223344", "email": "a@b.org"}])])
-        with mock.patch.object(self.guard.G2PIntakeFormDataService, "finalize_submission_with_session", new=mock.AsyncMock(return_value="final")):
+        # No database here: no one else holds the email, and it is asked for (test_email_uniqueness has the rule).
+        from openg2p_registry_da_extension import email_uniqueness
+
+        free = mock.AsyncMock(return_value=(None, None))
+        with mock.patch.object(self.guard.G2PIntakeFormDataService, "finalize_submission_with_session", new=mock.AsyncMock(return_value="final")), \
+                mock.patch.object(email_uniqueness, "find_email_owner", free):
             self.assertEqual(await svc.finalize_submission_with_session("sub", None), "final")
+        free.assert_awaited_once_with("a@b.org", "", None)
 
 
 class TestImportsAndPartnerPushes(unittest.TestCase):

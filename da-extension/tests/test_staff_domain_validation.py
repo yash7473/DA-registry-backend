@@ -53,7 +53,11 @@ def validate(record: dict, sections=SECTIONS) -> dict:
     """Run every check the service runs, on one record."""
     required_fields.set_sections_for_tests(REG, sections)
     try:
-        with mock.patch.object(staff, "find_staff", _find_staff):
+        # No database here: no one else holds the email (test_email_uniqueness covers the rule).
+        free = mock.AsyncMock(return_value=(None, None))
+        with mock.patch.object(staff, "find_staff", _find_staff), mock.patch.object(
+            staff.email_uniqueness, "find_email_owner", free
+        ):
             asyncio.run(Service.validate_domain_attributes(Service.__new__(Service), [record]))
     finally:
         required_fields.set_sections_for_tests(REG, None)

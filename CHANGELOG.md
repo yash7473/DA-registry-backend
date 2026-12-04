@@ -16,6 +16,11 @@ the git log and the pull requests.
 - A change to a staff member is approved in two stages (`registry.change_request.staff`), by the approvers of a
   registration. A change to a development agent is applied without an approval, as before.
 - `import-templates/Staff_Import_Template.xlsx` and `.csv`.
+- One email, one person, across the DA and the Staff registers: a record is refused when its email already belongs to
+  an active record of either register or to a submission waiting for approval, on the web form, a file import, the DA
+  Services push and a change request, and again when the form is sent for approval. DA Services sees it as the new
+  exception type `DUPLICATE_EMAIL`. Records that already share an email are left as they are; see "One email, one
+  person" in the README.
 - Invite mail for a new Keycloak account: after the registry creates the account of an approved person, Keycloak
   mails them a link to set their own password. Nobody can sign in before the link is used. A mail that fails is
   recorded and tried again. On by default; `DA_KEYCLOAK_INVITE_EMAIL=false` switches it off for a realm without

@@ -114,7 +114,8 @@ class StandsOnItsOwnTests(unittest.TestCase):
                     )
 
     def test_the_da_code_and_configuration_do_not_know_the_staff_register(self):
-        # The Staff files, and the three places a register is announced to the platform.
+        # The Staff files, the three places a register is announced to the platform, and the
+        # one rule that spans both registers: an email belongs to one person (email_uniqueness).
         allowed = {p.resolve() for p in STAFF_FILES} | {
             SQL_FILE.resolve(),
             (META / "zz-staff" / "20_staff_import.sql").resolve(),
@@ -122,6 +123,7 @@ class StandsOnItsOwnTests(unittest.TestCase):
             (SRC / "templates" / "import_file_to_openg2p_staff.json.j2").resolve(),
             (SRC / "ingestion_pipeline" / "enricher_services" / "__init__.py").resolve(),
             (SRC / "app.py").resolve(),
+            (SRC / "email_uniqueness.py").resolve(),
             (SRC / "register_domain" / "id_generator" / "g2p_id_generator_service.py").resolve(),
             *[(SRC / "register_domain" / name / "__init__.py").resolve() for name in ("models", "schemas", "services")],
         }

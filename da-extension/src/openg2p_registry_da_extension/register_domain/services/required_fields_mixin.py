@@ -35,6 +35,9 @@ from openg2p_registry_da_extension.register_domain.services.required_fields impo
     row_problems,
     section_name_of,
 )
+from sqlalchemy import text
+
+from openg2p_registry_da_extension import email_uniqueness
 from openg2p_registry_da_extension.register_domain.services import location_depth
 from openg2p_registry_da_extension.register_domain.services.validation_rules import is_interactive
 
@@ -202,6 +205,28 @@ class RequiredFieldsMixin:
         ids = rows.keys() if isinstance(rows, dict) else (getattr(r, "internal_record_id", None) for r in rows)
         return {str(i) for i in ids if i}
 
+    @staticmethod
+    async def _check_email_at_submit(record: dict, session=None) -> None:
+        """One email, one person (email_uniqueness), asked again when the form
+        is sent for approval: a draft does not hold its email, so two drafts
+        may carry the same one, and the first to be submitted keeps it.
+
+        Two forms with one email that are submitted at the same moment (rows
+        of one import file run side by side) would each find the email free.
+        The lock makes them take turns: it is held until this submit is
+        committed, so the second one sees the first."""
+        email = record.get("email")
+        if not email:
+            return
+        if session is not None:
+            await session.execute(text(email_uniqueness.SUBMIT_LOCK_SQL), {"email": email_uniqueness.normalise(email)})
+        registered, other = await email_uniqueness.find_email_owner(
+            email, str(record.get("internal_record_id") or ""), session
+        )
+        message = email_uniqueness.duplicate_message(email, registered, other)
+        if message:
+            validation_error("Cannot submit for approval. " + message)
+
     async def finalize_submission_with_session(
         self, submission_id, session, finalized_by=None, bearer_token=None, requester_sub=None,
     ):
@@ -241,6 +266,7 @@ class RequiredFieldsMixin:
                 _add(found, name, problems(schema, {**parent, **record}, absent_is_missing=True))
         if found:
             validation_error("Cannot submit for approval. " + _sentence(found))
+        await self._check_email_at_submit(parent, session)
         return await super().finalize_submission_with_session(
             submission_id, session, finalized_by, bearer_token=bearer_token, requester_sub=requester_sub,
         )

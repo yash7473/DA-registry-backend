@@ -8,6 +8,7 @@ from sqlalchemy import text
 from .choice_check import validate_choices
 from .domain_validation_utils import as_int, parse_date, validation_error
 from .ethiopian_calendar import gregorian_to_ethiopic
+from ... import email_uniqueness
 from .fayda_uniqueness import duplicate_message, find_fayda_owner
 from . import location_depth, position_rights
 from .required_fields import DA_REGISTER_ID, describe, hidden_fields, is_blank, load_sections, problems
@@ -65,6 +66,7 @@ class G2PRegisterDomainServiceDA(G2PRegisterDomainService):
             await self._validate_reports_to(record)
             await validate_choices(record, sections)
             await self._check_fayda_unique(record)
+            await self._check_email_unique(record)
             await self._sync_flattened_geo_names(record)
 
     # ------------------------------------------------------------ validation --
@@ -354,6 +356,19 @@ class G2PRegisterDomainServiceDA(G2PRegisterDomainService):
             return
         registered, other = await find_fayda_owner(fayda_id, str(record.get("internal_record_id") or ""))
         message = duplicate_message(fayda_id, registered, other)
+        if message:
+            validation_error(message)
+
+    @staticmethod
+    async def _check_email_unique(record: dict) -> None:
+        """One email, one person: refuse an email that an active record or a
+        live submission of the DA or the Staff register already holds (see
+        email_uniqueness)."""
+        email = record.get("email")
+        if not email:
+            return
+        registered, other = await email_uniqueness.find_email_owner(email, str(record.get("internal_record_id") or ""))
+        message = email_uniqueness.duplicate_message(email, registered, other)
         if message:
             validation_error(message)
 

@@ -18,6 +18,7 @@ as EXCEPTION.
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from sqlalchemy import text
@@ -35,6 +36,8 @@ FAILED_RETRY = "FAILED_RETRY"
 FAILED_SYNC = "FAILED_SYNC"
 
 # Lowercase markers of a technical failure in a stage's error text.
+# The email rule's reasons (email_uniqueness.duplicate_message).
+_EMAIL_DUPLICATE = re.compile(r"\bemail \S+ is already (registered|in submission)")
 _SYSTEM_ERROR_MARKERS = ("sqlalchemy", "asyncpg", "psycopg", "deadlock", "connection", "timed out", "timeout")
 
 _DONE = "PROCESSED"
@@ -50,7 +53,8 @@ def exception_type(reason: Optional[str]) -> Optional[str]:
     if any(marker in text_ for marker in _SYSTEM_ERROR_MARKERS):
         return FAILED_SYNC
     if "already registered" in text_ or "already in submission" in text_:
-        return "DUPLICATE_IDENTITY"
+        # "Email … is already …" is the email rule; anything else is the Fayda ID.
+        return "DUPLICATE_EMAIL" if _EMAIL_DUPLICATE.search(text_) else "DUPLICATE_IDENTITY"
     if "not found in master data" in text_:
         return "INVALID_KEBELE"
     if text_.startswith("missing:") or text_.startswith("required:"):
