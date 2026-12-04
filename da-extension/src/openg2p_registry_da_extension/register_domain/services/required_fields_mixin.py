@@ -86,7 +86,7 @@ class RequiredFieldsMixin:
             # A condition may read a field another section holds (Work location is
             # required unless the position is ADMIN): take it from the submission.
             wanted = [] if is_list else condition_fields(schema)
-            parent = await self._parent_record(submission_id, session) if wanted else {}
+            parent = await self._parent_record(submission_id, session, register_id) if wanted else {}
             context = {field: parent[field] for field in wanted if parent.get(field) not in (None, "")}
             for record in records:
                 if not is_interactive(record):
@@ -105,7 +105,7 @@ class RequiredFieldsMixin:
                             submission_id, section_register_id, record.get("internal_record_id"), session)
                         seen = {**{f: stored[f] for f in fields_in_schema(schema) if f in stored}, **seen}
                     _add(found, name, problems(schema, seen, absent_is_missing=new))
-            if is_list and list_requires_row(schema, await self._parent_record(submission_id, session)):
+            if is_list and list_requires_row(schema, await self._parent_record(submission_id, session, register_id)):
                 kept = {str(r.get("internal_record_id")) for r in records if r.get("internal_record_id")} | existing
                 deleted = {
                     str(r.get("internal_record_id")) for r in (section_payload or [])
@@ -119,29 +119,33 @@ class RequiredFieldsMixin:
             submission_id, section_id, section_payload, section_register_id, form_id, register_id,
             created_by, session, documents=documents,
         )
-        if section_register_id == DA_REGISTER_ID and any(
+        # The form's own register (DA, Staff): a section of the record itself, not a list of another register.
+        form_register = register_id or DA_REGISTER_ID
+        if section_register_id == form_register and any(
             isinstance(r, dict) and "position" in r for r in self._records_for_validation(section_payload) or []
         ):
-            await self._fit_stored_location(getattr(result, "submission_id", None) or submission_id, session)
+            await self._fit_stored_location(
+                getattr(result, "submission_id", None) or submission_id, session, form_register)
         return result
 
-    async def _fit_stored_location(self, submission_id, session) -> None:
+    async def _fit_stored_location(self, submission_id, session, register_id: str = DA_REGISTER_ID) -> None:
         """A change of position on the form reaches the Work location already
         saved in the submission: emptied for a position that has none, cut back
         to the Woreda for a supervisor (location_depth.py). The form then shows
         it so, and the record that is approved, and that DA Services reads,
-        carries it so."""
+        carries it so. `register_id` is the form's own register: the rule is
+        the one of that register's form, and so is the stored record."""
         if not submission_id:
             return
-        rule = location_depth.find_rule(await load_sections(DA_REGISTER_ID))
+        rule = location_depth.find_rule(await load_sections(register_id))
         if not rule:
             return
         try:
             submission = await self._get_submission_or_error(submission_id, session)
-            intake_class = await self._resolve_intake_form_class(DA_REGISTER_ID, session)
+            intake_class = await self._resolve_intake_form_class(register_id, session)
             rows = await self._get_intake_rows(intake_class, submission.submission_id, session)
         except Exception as exc:  # noqa: BLE001 - nothing stored yet
-            _logger.warning("location fit: no DA record for submission %s (%s)", submission_id, exc)
+            _logger.warning("location fit: no record for submission %s (%s)", submission_id, exc)
             return
         changed = False
         for row in rows.values() if isinstance(rows, dict) else rows:
@@ -154,19 +158,21 @@ class RequiredFieldsMixin:
         if changed:
             await session.flush()
 
-    async def _parent_record(self, submission_id, session) -> dict:
-        """The DA record the submission holds so far, for a list section whose
-        need for a row depends on it (the position decides whether an education
-        record is required). Empty when nothing is stored yet; the submit check
-        then decides."""
+    async def _parent_record(self, submission_id, session, register_id: str | None = None) -> dict:
+        """The record of the form's own register (`register_id`: DA, Staff)
+        that the submission holds so far: what a condition reading another
+        section's field is decided by (the Work location depends on the
+        position), and a list section's need for a row (the position decides
+        whether an education record is required). Empty when nothing is stored
+        yet; the submit check then decides."""
         if not submission_id:
             return {}
         try:
             submission = await self._get_submission_or_error(submission_id, session)
-            intake_class = await self._resolve_intake_form_class(DA_REGISTER_ID, session)
+            intake_class = await self._resolve_intake_form_class(register_id or DA_REGISTER_ID, session)
             rows = await self._get_intake_rows(intake_class, submission.submission_id, session)
         except Exception as exc:  # noqa: BLE001 - nothing stored yet
-            _logger.warning("intake guard: no DA record for submission %s (%s)", submission_id, exc)
+            _logger.warning("intake guard: no record for submission %s (%s)", submission_id, exc)
             return {}
         for row in rows.values() if isinstance(rows, dict) else rows:
             return _values(row)

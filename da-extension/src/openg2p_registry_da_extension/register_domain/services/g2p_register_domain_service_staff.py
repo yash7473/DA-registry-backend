@@ -11,10 +11,17 @@ shared is not a rule of either register: raising a validation error, reading
 a date, the Ethiopian calendar, and the reader of required fields, which
 checks a record against the register's own form (register metadata).
 
-Not checked here yet: one record per Fayda ID, and that the Work location stops
-at the level of the designation (the form and the file import see to it).
+The Work location follows the designation (the "oan-location-depth" rule of
+the Staff form, read by location_depth.py): none for a designation that has
+no Work location, and no deeper than the designation's level. It is fitted
+when a record is saved, with the stored designation when the record does not
+carry it, and again once a change request is in the register, because a change
+request applies only the fields it carries.
+
+Not checked here yet: one record per Fayda ID.
 """
 
+import json
 import logging
 import re
 from datetime import date
@@ -23,10 +30,12 @@ from openg2p_registry_core.services import G2PRegisterDomainService
 from sqlalchemy import text
 
 from ... import email_uniqueness
-from . import import_approval_workflow
+from ...geo_codes import GEO_NAME_KEYS, geo_codes
+from . import import_approval_workflow, location_depth
+from .change_target import change_target
 from .domain_validation_utils import as_int, parse_date, validation_error
 from .ethiopian_calendar import gregorian_to_ethiopic
-from .required_fields import describe, hidden_fields, is_blank, load_sections, problems
+from .required_fields import condition_fields, describe, hidden_fields, is_blank, load_sections, problems
 
 _logger = logging.getLogger("g2p-register-domain-service")
 
@@ -64,6 +73,43 @@ INTERACTIVE_SOURCES = {"WEB_INTAKE"}
 
 
 REGISTER_TABLE = "g2p_register_staffs"
+INTAKE_TABLE = "g2p_intake_form_staffs"
+
+# The names and codes kept next to a Work location, for the list and its filters.
+GEO_LEVELS = ("region", "zone", "woreda", "kebele")
+FLAT_GEO_COLUMNS = tuple(f"{level}_name" for level in GEO_LEVELS) + tuple(f"{level}_code" for level in GEO_LEVELS)
+
+
+def location_names(chain) -> dict:
+    """The names and codes of a Work location, from its chain
+    (geo_code_hierarchy_json, a dict or its JSON text); every one None when
+    there is no location."""
+    chain = location_depth.chain_of(chain)
+    names = {}
+    for entry in (chain or {}).get("hierarchy") or []:
+        if isinstance(entry, dict):
+            level = str(entry.get("level_mnemonic") or entry.get("level") or "").strip().lower()
+            names[level] = next((entry.get(key) for key in GEO_NAME_KEYS if str(entry.get(key) or "").strip()), None)
+    return {**{f"{level}_name": names.get(level) for level in GEO_LEVELS}, **geo_codes(chain)}
+
+
+async def stored_values(record_id: str, fields: list[str]) -> dict:
+    """The values the Staff register holds for a record, else the latest ones
+    of its intake form; {} when neither has the record."""
+    from openg2p_fastapi_common.context import dbengine
+
+    columns = ", ".join(f'"{field}"' for field in fields)
+    async with dbengine.get().connect() as conn:
+        for table, order in ((REGISTER_TABLE, ""), (INTAKE_TABLE, ' ORDER BY "created_at" DESC')):
+            row = (
+                await conn.execute(
+                    text(f'SELECT {columns} FROM "public"."{table}" WHERE "internal_record_id" = :id{order} LIMIT 1'),
+                    {"id": record_id},
+                )
+            ).mappings().first()
+            if row:
+                return dict(row)
+    return {}
 
 
 async def find_staff(staff_id: str) -> tuple[str, str] | None:
@@ -102,10 +148,13 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
             self._derive_birth_ec(record)
             self._validate_birth_ec(record)
             self._validate_joined_date(record)
-            self._clear_hidden_fields(record, sections)
-            self._validate_required(record, sections)
+            context = await self._condition_context(record, sections)
+            self._clear_hidden_fields(record, sections, context)
+            self._fit_location(record, sections, context)
+            self._validate_required(record, sections, context)
             await self._validate_reports_to(record)
             await self._check_email_unique(record)
+            self._flatten_location(record)
 
     # ------------------------------------------------------------ validation --
     @staticmethod
@@ -276,35 +325,162 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
             validation_error("Reports to: a person cannot report to themselves. Choose another person.")
 
     @staticmethod
-    def _clear_hidden_fields(record: dict, sections: list) -> None:
+    async def _condition_context(record: dict, sections: list) -> dict:
+        """The stored values of the fields the form's conditions read and the
+        record does not carry: a save of the Work location alone does not
+        carry the designation its rule depends on. Read from the record a
+        change request is for, else from the record with this record's id (the
+        register, then the intake form). Empty when there is nothing to read."""
+        wanted = sorted({
+            field for _name, schema, is_list in sections if not is_list
+            for field in condition_fields(schema)
+            if field not in record and field.replace("_", "").isalnum()
+        })
+        if not wanted:
+            return {}
+        target = change_target.get() or str(record.get("internal_record_id") or "")
+        if not target:
+            return {}
+        return await stored_values(target, wanted)
+
+    @staticmethod
+    def _clear_hidden_fields(record: dict, sections: list, context: dict | None = None) -> None:
         """A field the form hides for this record keeps no value: the person
         the Minister reports to, the Work location of a federal position. The
-        form can still send what was typed before the position was changed."""
+        form can still send what was typed before the designation was changed.
+        `context` gives the stored values the conditions read and the record
+        does not carry (the designation, on a save of the Work location alone)."""
+        seen = {**{k: v for k, v in (context or {}).items() if k not in record and not is_blank(v)}, **record}
         for _name, schema, is_list in sections:
             if is_list:
                 continue
-            for field in hidden_fields(schema, record):
+            for field in hidden_fields(schema, seen):
                 if field in record and not is_blank(record.get(field)):
                     record[field] = None
 
     @staticmethod
-    def _validate_required(record: dict, sections: list) -> None:
+    def _fit_location(record: dict, sections: list, context: dict | None = None) -> None:
+        """The Work location goes down to the designation's level and no
+        further (location_depth.py): what is deeper is cut back, a designation
+        without a Work location keeps none, and a location that stops above
+        the designation's level is refused with the level to choose."""
+        rule = location_depth.find_rule(sections)
+        if not rule:
+            return
+        problem = location_depth.fit_record(record, rule, context)
+        if problem:
+            validation_error(problem)
+
+    @staticmethod
+    def _flatten_location(record: dict) -> None:
+        """The names and codes next to the Work location follow it: taken from
+        the chain the record carries, emptied with the location."""
+        if "geo_lowest_level_value_id" not in record:
+            return
+        if is_blank(record.get("geo_lowest_level_value_id")):
+            record.update({name: None for name in FLAT_GEO_COLUMNS})
+        elif location_depth.chain_of(record.get("geo_code_hierarchy_json")):
+            record.update(location_names(record["geo_code_hierarchy_json"]))
+
+    @staticmethod
+    def _validate_required(record: dict, sections: list, context: dict | None = None) -> None:
         """Required fields (widget-required in the Staff form, with its show /
         hide / require conditions), for a record a person fills in. Only keys
         present in the record are checked here: the form saves one section at
-        a time. A form left incomplete is refused when it is sent for approval."""
+        a time. A form left incomplete is refused when it is sent for approval.
+        `context` gives the stored values a condition reads and the record
+        does not carry: whether the Work location is required depends on the
+        designation, which another section holds."""
         source = _text(record, "source").upper()
         if source and source not in INTERACTIVE_SOURCES:
             return
+        seen = {**{k: v for k, v in (context or {}).items() if k not in record and not is_blank(v)}, **record}
         found = []
         for name, schema, is_list in sections:
             if is_list:
                 continue
-            phrases = problems(schema, record, absent_is_missing=False)
+            phrases = problems(schema, seen, absent_is_missing=False)
             if phrases:
                 found.append(describe(name, phrases))
         if found:
             validation_error("Required: " + "; ".join(found))
+
+    # ------------------------------------------------ after a change request --
+    async def post_approve(self, change_request, session):
+        """A change request applies only the fields it carries. A change of
+        designation alone would leave the record with what the new designation
+        does not have: the Work location of a Minister, a Kebele under a Zone
+        office head, the person a Minister reports to. Once the change is in
+        the register the record is fitted to its designation, as a save of the
+        form fits it."""
+        await super().post_approve(change_request, session)
+        await self._fit_after_change(change_request.internal_record_id, session)
+
+    async def _fit_after_change(self, internal_record_id: str, session) -> None:
+        row = (
+            await session.execute(
+                text(f'SELECT * FROM "public"."{REGISTER_TABLE}" WHERE "internal_record_id" = :id'),
+                {"id": internal_record_id},
+            )
+        ).mappings().first()
+        if not row:
+            return
+        changes = self.fitted_to_designation(dict(row), await load_sections(STAFF_REGISTER_ID))
+        if not changes:
+            return
+        assignments = ", ".join(
+            f'"{column}" = CAST(:{column} AS jsonb)' if column == "geo_code_hierarchy_json" else f'"{column}" = :{column}'
+            for column in changes
+        )
+        values = {
+            column: json.dumps(value) if column == "geo_code_hierarchy_json" and value is not None else value
+            for column, value in changes.items()
+        }
+        await session.execute(
+            text(f'UPDATE "public"."{REGISTER_TABLE}" SET {assignments} WHERE "internal_record_id" = :id'),
+            {**values, "id": internal_record_id},
+        )
+
+    @staticmethod
+    def fitted_to_designation(record: dict, sections: list) -> dict:
+        """{column: new value} that makes a stored Staff record fit its
+        designation; {} when it fits already. Fields the form hides for the
+        designation are emptied, the Work location is cut back to the
+        designation's level (or emptied), and the names and codes next to it
+        follow. A location above the designation's level is left for the next
+        edit to complete."""
+        changes: dict = {}
+        for _name, schema, is_list in sections:
+            if is_list:
+                continue
+            for field in hidden_fields(schema, record):
+                if field in record and not is_blank(record[field]) and field.replace("_", "").isalnum():
+                    changes[field] = None
+        fitted = {**record, **changes}
+        rule = location_depth.find_rule(sections)
+        if rule:
+            before = fitted.get("geo_lowest_level_value_id")
+            location = {
+                location_depth.position_field(rule): fitted.get(location_depth.position_field(rule)),
+                "geo_lowest_level_value_id": before,
+                "geo_code_hierarchy_json": location_depth.chain_of(fitted.get("geo_code_hierarchy_json")),
+            }
+            # fit_record returns a problem for a location above the level and changes nothing then.
+            if not location_depth.fit_record(location, rule) and location["geo_lowest_level_value_id"] != before:
+                changes["geo_lowest_level_value_id"] = location["geo_lowest_level_value_id"]
+                changes["geo_code_hierarchy_json"] = location["geo_code_hierarchy_json"]
+                fitted.update(location)
+        # The names and codes follow the location the record now has.
+        if is_blank(fitted.get("geo_lowest_level_value_id")):
+            wanted = {name: None for name in FLAT_GEO_COLUMNS}
+        elif location_depth.chain_of(fitted.get("geo_code_hierarchy_json")):
+            wanted = location_names(fitted["geo_code_hierarchy_json"])
+        else:
+            wanted = {}
+        for name, value in wanted.items():
+            if name in record and record.get(name) != value:
+                changes[name] = value
+        return changes
 
     # --------------------------------------------------- search / record name --
     _NAME_KEYS = ("first_name", "middle_name", "last_name")

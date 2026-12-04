@@ -97,8 +97,9 @@ class StandsOnItsOwnTests(unittest.TestCase):
         self.assertEqual([p for p in paths if not p.startswith(STAFF + ".")], [])
 
     def test_the_staff_code_does_not_use_the_da_code(self):
+        # location_depth is not a DA rule: it reads the "oan-location-depth" rule of whichever form it is given.
         da_modules = {
-            "g2p_register_domain_service_da", "validation_rules", "da", "position_rights", "location_depth",
+            "g2p_register_domain_service_da", "validation_rules", "da", "position_rights",
             "fayda_uniqueness", "g2p_register_domain_service_qualification", "g2p_register_domain_service_dependent",
             "g2p_da_enricher_services", "code_lists",
         }
@@ -109,7 +110,7 @@ class StandsOnItsOwnTests(unittest.TestCase):
                     self.assertNotIn(module, da_modules, f"{path.name} imports {node.module}")
                     self.assertFalse(
                         {alias.name for alias in node.names}
-                        & {"G2PDA", "G2PSchemaDA", "G2PRegisterDomainServiceDA", "code_lists", "location_depth", "position_rights"},
+                        & {"G2PDA", "G2PSchemaDA", "G2PRegisterDomainServiceDA", "code_lists", "position_rights"},
                         f"{path.name} imports DA names",
                     )
 

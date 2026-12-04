@@ -46,12 +46,12 @@ form save) nothing is "as it is": every record is checked as new.
 
 from __future__ import annotations
 
-import contextvars
 import os
 from typing import Any
 
 from sqlalchemy import text
 
+from .change_target import change_target
 from .domain_validation_utils import validation_error
 from .required_fields import _field_of, _walk, came_from_another_system, is_blank
 
@@ -59,7 +59,7 @@ VALUE_RIGHTS = "oan-value-rights"
 CHANGE_ROLES = "oan-change-roles"
 
 # The id of the record the change request being created is for; None outside one.
-_change_target: contextvars.ContextVar = contextvars.ContextVar("da_change_target", default=None)
+_change_target = change_target
 
 
 class ChangeTargetMixin:
