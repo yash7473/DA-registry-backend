@@ -128,7 +128,7 @@ def call() {
                 when { allOf { branch 'develop'; not { changeRequest() } } }
                 steps {
                     withCredentials([usernamePassword(credentialsId: "${OAN_HELM_FORK_CRED_ID}", usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
-                        sh 'bash ci/deploy/require-green-checks.sh Centre-for-Open-Societal-Systems/da-registry "$(git rev-parse --verify HEAD)"'
+                        sh 'REQUIRE_DEVELOP_CHECKS=1 bash ci/deploy/require-green-checks.sh Centre-for-Open-Societal-Systems/da-registry "$(git rev-parse --verify HEAD)"'
                     }
                 }
             }

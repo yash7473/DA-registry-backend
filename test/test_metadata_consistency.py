@@ -50,9 +50,9 @@ PACK_LISTS = {"GENDER", "MARITAL_STATUS", "PREFIX", "DA_EDUCATION_LEVEL", "DA_SP
 # Lists the form uses that are not in the pack at PACK_REF. DA_RELATIONSHIP (the family members' Relationship,
 # 90_dependents.sql) is on openg2p-data develop (PR #62) but after PACK_REF. Remove an entry once the pin has it:
 # the test fails while a listed list is no longer missing.
-# The two lists of the Staff register (department, designation) are made from the Ministry's
-# units and designations and are not in the pack yet either: until they are, the Staff form's drop-downs are empty
-# on a cluster. Remove them here with the pack PR.
+# The two lists of the Staff register (department, designation) are on openg2p-data develop (PR #92) but after
+# PACK_REF as well. A cluster's Master Data is seeded from openg2p-data by the Commons seed, not from this pin, so
+# the Staff form has its lists wherever that seed is at PR #92 or later. Remove them here when the pin moves.
 # DA_MARITAL_STATUS (PR #67) is on openg2p-data develop but after PACK_REF as well. The DA form sets it with a
 # jsonb_set (97_marital_status.sql), which this test does not read; the Staff form names it outright.
 KNOWN_NOT_IN_PACK = {"DA_RELATIONSHIP", "DA_MARITAL_STATUS", "STAFF_DEPARTMENT", "STAFF_POSITION"}

@@ -3,6 +3,9 @@
 #
 #   ci/deploy/require-green-checks.sh <owner/repo> <commit sha>
 #
+# REQUIRE_DEVELOP_CHECKS=1 also requires each job of checks.yml to have succeeded in GitHub Actions on that commit: the
+# release version commit gets its checks from a dispatch, so other green checks alone must not pass it.
+#
 # checks.yml runs on every push, so the exact commit a pipeline deploys carries its own check runs. This reads them and
 # the commit's combined status through the GitHub API:
 #   green   every check run completed as success, neutral or skipped, and no status failed  -> exit 0
@@ -37,13 +40,18 @@ failed = [r["name"] + "=" + str(r.get("conclusion")) for r in runs
 failed += [s["context"] + "=" + s["state"] for s in statuses if s.get("state") in ("failure", "error")]
 pending = [r["name"] for r in runs if r.get("status") != "completed"]
 pending += [s["context"] for s in statuses if s.get("state") == "pending"]
+if sys.argv[3] == "1":
+    required = {"contracts", "chart"}
+    reported = {r["name"] for r in runs if r.get("app", {}).get("slug") == "github-actions"
+                and r.get("status") == "completed" and r.get("conclusion") == "success"}
+    pending += [name + " (needs success)" for name in sorted(required - reported)]
 if failed:
     print("failed", ", ".join(sorted(failed)))
 elif pending or not runs:
     print("pending", ", ".join(sorted(pending)) or "no check runs reported yet")
 else:
     print("green", len(runs), "check run(s):", ", ".join(sorted(r["name"] for r in runs)))
-' "$work/runs.json" "$work/status.json")
+' "$work/runs.json" "$work/status.json" "${REQUIRE_DEVELOP_CHECKS:-0}")
   case "$verdict" in
     green*) echo "checks of $repo@${sha:0:12}: ${verdict}"; exit 0 ;;
     failed*) echo "checks of $repo@${sha:0:12} are not green: ${verdict#failed }; nothing is deployed." >&2; exit 1 ;;

@@ -3,6 +3,7 @@ on:
   push:
     branches: ["**", "!dependabot/**"]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -16,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Release version tests
+        run: python -m unittest discover -s ci/release -v
       - name: Source and deployment contracts
         run: |
           pip install pytest==8.4.2 ruff==0.17.2 PyYAML==6.0.2 Jinja2==3.1.6

@@ -170,9 +170,18 @@ class WorkLocationTests(unittest.TestCase):
 
 class ApprovalTests(unittest.TestCase):
     def test_an_imported_staff_member_is_sent_for_approval_like_an_imported_da(self):
-        import openg2p_registry_da_extension.register_domain.services.g2p_register_domain_service_staff  # noqa: F401
-
         self.assertEqual(import_approval_workflow.REGISTERS, {"DA", "Staff"})
+
+    def test_the_list_of_registers_is_fixed_where_it_is_read(self):
+        # Not added by another module when it is imported: the workflow module alone states it, and it cannot change.
+        import inspect
+        import sys
+
+        self.assertIsInstance(import_approval_workflow.REGISTERS, frozenset)
+        fresh = dict(sys.modules)
+        staff_module = "openg2p_registry_da_extension.register_domain.services.g2p_register_domain_service_staff"
+        self.assertNotIn("import_approval_workflow", inspect.getsource(sys.modules.get(staff_module) or __import__(staff_module, fromlist=["x"])))
+        self.assertEqual(set(sys.modules) - set(fresh), set())
 
 
 if __name__ == "__main__":

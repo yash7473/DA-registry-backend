@@ -130,8 +130,24 @@ Approval. Registering a staff member, on the form or from a file, goes through
 the same two stages as a development agent (`registry.intake_form.da`). A change
 to a staff member is approved too, under the Staff register's own policy
 `registry.change_request.staff` (`awe_meta_data/50_staff_change_request.sql`):
-two stages, the same approvers. A change to a development agent is still applied
-without an approval in the registry, because DA Services approves it first.
+two stages, each with its own approver (`alex.carter`, then `nina.patel`), so no one
+person carries a change through; `admin` is on neither stage. These are the
+platform's example users: an environment's approvers are set in the AWE admin
+portal, and the seed adds its two only to a stage that has none. A change to a
+development agent is still applied without an approval in the registry, because
+DA Services approves it first.
+
+One staff member per Fayda ID: a save (form, file import, change request) is
+refused when the Fayda ID already belongs to an active staff record or to a staff
+submission waiting for approval, and a unique index on the active records is the
+last guard. The check is within the Staff register; the DA register has its own.
+
+The list page labels a field by register ("Staff ID", not the registry-wide
+"DA-ID") through one copied platform page,
+`ui/staff-ui/overrides/src/app/[locale]/register/[type]/page.tsx`. It differs
+from the platform's by a label lookup; `test/test_staff_ui_page_copy.py` holds
+the difference and fails when the staff-ui pin (`ui/staff-ui/deps.json`) moves,
+which is when the copy must be taken again.
 The two Staff code lists are not in the openg2p-data pack yet.
 
 ## DA Services (Frappe) → registry
@@ -265,3 +281,26 @@ When the version moves, re-check:
 - `da-extension/.../register_domain/temporary_platform_overrides.py`: the one
   temporary in-process workaround (IAM permission lookup across registries); the platform image is not modified. Drop each one once
   OpenG2P fixes it in the pinned platform image.
+
+## Branches, environments and promotion
+
+| Branch | Purpose | Deploys to |
+| --- | --- | --- |
+| `develop` | Integration branch. Every change is a pull request into `develop`. | New Dev |
+| `staging` | What runs on staging. Changes only through a promotion pull request. | staging |
+| `main` | Released code; release tags are cut here. | (release) |
+
+1. Branch from `develop` (`feat/...`, `fix/...`, `ci/...`, `docs/...`) and open the pull request against `develop`. Merge once the checks are green and the change is reviewed.
+2. The merge builds and delivers to New Dev automatically.
+3. **Promotion:** a maintainer opens one pull request `develop` → `staging` and merges it with a merge commit (no squash or rebase, so `staging` keeps the commits New Dev ran). The push to `staging` builds and delivers to staging. Staging builds are started only by that push, never by a branch scan.
+4. Never commit to `staging` directly. A fix goes into `develop` first and is promoted.
+5. Release: pull request `staging` → `main` after staging sign-off, then tag.
+
+Requested protection for `develop` and `staging` (set by an organisation admin): pull request required, checks green, no force push, no deletion. The default branch should be `develop`.
+
+**This repository**
+
+- Jenkins job: OAN Registries & Dashboard » da-registry
+- `develop`: builds, publishes and deploys to New Dev (namespace `da-registry`)
+- `staging`: promotes the chart and images New Dev ran for this tree to staging
+- Versions: `eoan/<repo>/<component>-<platform version>:<init.yaml version>-develop.<build>` on `develop`; staging promotes those same digests under a `<version>-staging.<n>` chart; a release is `<version>` from `main` (OpenG2P versioning: `-develop.N`, `-rc.N` pre-releases)

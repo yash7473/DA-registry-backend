@@ -1,9 +1,9 @@
 {
   "registry": {
-    "repository": "https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/3c94556378733e931d372174a93fb3af1f6f60e6/repository/",
+    "repository": "https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/b9e3a054548848a8abbabb35a21dd9e9c90fb158/repository/",
     "name": "openg2p-da-registry",
-    "version": "1.0.0-dev.23",
-    "sha256": "409288e5d7d1eed8168ebe93f379ff6d75413ba5690ec24fdd97ef193d918baf",
+    "version": "1.0.0-dev.24",
+    "sha256": "f20fbcb693791129c883ce2e99805e708e687a789afe5bf480cf226a53ba100f",
     "environment": "dev",
     "namespace": "da-registry",
     "release": "da-registry",
@@ -11,7 +11,7 @@
     "values": {
       "path": "environments/dev/values/da.yaml",
       "sha256": "51821c6612c1b582d31fefb7dc49b6495d0ed8915c47770e3323cf524927f85c",
-      "url": "https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/3c94556378733e931d372174a93fb3af1f6f60e6/environments/dev/values/da.yaml"
+      "url": "https://raw.githubusercontent.com/Centre-for-Open-Societal-Systems/oan-helm/b9e3a054548848a8abbabb35a21dd9e9c90fb158/environments/dev/values/da.yaml"
     },
     "platformVersion": "1.2.2-rc.614"
   }

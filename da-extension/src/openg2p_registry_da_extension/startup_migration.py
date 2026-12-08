@@ -82,6 +82,15 @@ NATIVE_COMPAT_SQL = Path(__file__).with_name("native_schema_compat.sql")
 RAW_PAYLOADS = "incoming_raw_data_payloads"
 RAW_PAYLOADS_INDEX = "ix_incoming_raw_data_payloads_da_reference"
 FAYDA_INDEX = "ux_g2p_register_das_foundational_id_active"
+# Register tables that hold one active record per Fayda ID, with the index that
+# says so. The app adds the other registers of people it starts (unique_fayda_on).
+FAYDA_UNIQUE = {"g2p_register_das": FAYDA_INDEX}
+
+
+def unique_fayda_on(table: str) -> None:
+    """Keep one active record per Fayda ID on another register table."""
+    FAYDA_UNIQUE.setdefault(table, f"ux_{table}_foundational_id_active")
+
 
 FUNCTIONS = intake_da_id.FUNCTIONS + qualification_sync.FUNCTIONS
 TRIGGERS = intake_da_id.TRIGGERS + qualification_sync.TRIGGERS
@@ -151,6 +160,7 @@ async def read_catalog(conn) -> dict:
     """Columns (with defaults), indexes and triggers of the tables these steps
     touch. Catalog reads only: no lock on the tables themselves."""
     tables = list(DA_TABLES) + [OUTGOING_TOPICS, RAW_PAYLOADS] + sorted({table for table, _n, _s in TRIGGERS})
+    tables += [table for table in FAYDA_UNIQUE if table not in tables]
     tables += [r.register_table for r in email_uniqueness.REGISTERS if r.register_table not in tables]
     columns: dict[str, dict] = {}
     rows = await conn.execute(
@@ -195,16 +205,18 @@ def email_index_ddl(register: email_uniqueness.Register) -> str:
 async def _plan(conn) -> list[str]:
     catalog = await read_catalog(conn)
     plan = pending_ddl(catalog)
-    # Last line of defence for "one Fayda ID, one DA": the import checks catch
-    # duplicates first, this stops one reaching the register anyway. Active
-    # records only, so deactivating a wrong record frees its Fayda ID for the
-    # real owner. Skipped (with a warning) where duplicates already exist, so
-    # startup never fails on old data.
-    if "g2p_register_das" in catalog["columns"] and FAYDA_INDEX not in catalog["indexes"]:
+    # Last line of defence for "one Fayda ID, one person" in a register: the
+    # checks at save time catch duplicates first, this stops one reaching the
+    # register anyway. Active records only, so deactivating a wrong record
+    # frees its Fayda ID for the real owner. Skipped (with a warning) where
+    # duplicates already exist, so startup never fails on old data.
+    for table, index in FAYDA_UNIQUE.items():
+        if "foundational_id" not in catalog["columns"].get(table, {}) or index in catalog["indexes"]:
+            continue
         duplicates = (
             await conn.execute(
                 text(
-                    'SELECT foundational_id FROM "public"."g2p_register_das" '
+                    f'SELECT foundational_id FROM "public"."{table}" '
                     "WHERE record_status = 'ACTIVE' AND foundational_id IS NOT NULL "
                     "GROUP BY foundational_id HAVING COUNT(*) > 1 LIMIT 5"
                 )
@@ -212,12 +224,14 @@ async def _plan(conn) -> list[str]:
         ).scalars().all()
         if duplicates:
             _logger.warning(
-                "Not adding the unique Fayda ID index: active DAs share Fayda IDs %s. Resolve them and restart.",
+                "Not adding the unique Fayda ID index on %s: active records share Fayda IDs %s. "
+                "Resolve them and restart.",
+                table,
                 duplicates,
             )
         else:
             plan.append(
-                f'CREATE UNIQUE INDEX IF NOT EXISTS "{FAYDA_INDEX}" ON "public"."g2p_register_das" '
+                f'CREATE UNIQUE INDEX IF NOT EXISTS "{index}" ON "public"."{table}" '
                 '("foundational_id") WHERE record_status = \'ACTIVE\' AND foundational_id IS NOT NULL'
             )
     # The same last line of defence for "one email, one person", on each

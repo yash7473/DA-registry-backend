@@ -21,6 +21,9 @@ standard settings. The naming follows oan-helm `docs/release/naming-standard.md`
 
 ## Release flow
 
+Opening the `develop` to `staging` pull request bumps the repository version on `develop` when both branches
+still have the same one. See [promotion version](../ci/release/README.md).
+
 1. **Merge to `develop`.** The build validates, publishes the images and deploys them to New Dev. It then publishes
    the packaged chart to oan-helm `repository/develop/`, where oan-helm's workflow updates the index, changelog and
    rollback history. If publishing fails the build is UNSTABLE: New Dev already runs it.

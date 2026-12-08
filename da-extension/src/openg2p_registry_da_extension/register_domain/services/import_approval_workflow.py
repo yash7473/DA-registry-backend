@@ -36,8 +36,9 @@ _logger = logging.getLogger("da-import-approval")
 
 DA_REGISTER_MNEMONIC = "DA"
 # The registers whose imported submissions are sent for approval with the service
-# token. Another register of the registry that has a file import adds its mnemonic.
-REGISTERS = {DA_REGISTER_MNEMONIC}
+# token: every register of the registry that has a file import, listed here. The
+# list is fixed when this module loads; no other module adds to it.
+REGISTERS = frozenset({DA_REGISTER_MNEMONIC, "Staff"})
 NOT_STARTED = "The approval could not be started: "
 UNATTENDED_SOURCES = {"PARTNER"}  # file import and partner ingestion
 

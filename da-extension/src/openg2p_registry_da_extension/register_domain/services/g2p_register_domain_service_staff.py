@@ -18,7 +18,11 @@ when a record is saved, with the stored designation when the record does not
 carry it, and again once a change request is in the register, because a change
 request applies only the fields it carries.
 
-Not checked here yet: one record per Fayda ID.
+One staff member per Fayda ID: a save (form, file import, change request) is
+refused when the Fayda ID already belongs to an active staff record or to a
+staff submission that is waiting for approval; the record being saved is left
+out by its id. The unique index on active records (startup_migration.py) is
+the last guard for rows of one file that are saved at the same moment.
 """
 
 import json
@@ -31,7 +35,7 @@ from sqlalchemy import text
 
 from ... import email_uniqueness
 from ...geo_codes import GEO_NAME_KEYS, geo_codes
-from . import import_approval_workflow, location_depth
+from . import location_depth
 from .change_target import change_target
 from .domain_validation_utils import as_int, parse_date, validation_error
 from .ethiopian_calendar import gregorian_to_ethiopic
@@ -41,10 +45,6 @@ _logger = logging.getLogger("g2p-register-domain-service")
 
 STAFF_REGISTER_ID = "7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a10"
 
-# A staff member imported from a file has no signed-in user behind the
-# submission; it is sent for approval with the registry's service token, like
-# any register that has a file import (import_approval_workflow.py).
-import_approval_workflow.REGISTERS.add("Staff")
 
 # ---------------------------------------------------------------- the rules --
 # Latin plus Ethiopic (U+1200-U+137F), which covers Amharic and Afaan Oromo.
@@ -91,6 +91,47 @@ def location_names(chain) -> dict:
             level = str(entry.get("level_mnemonic") or entry.get("level") or "").strip().lower()
             names[level] = next((entry.get(key) for key in GEO_NAME_KEYS if str(entry.get(key) or "").strip()), None)
     return {**{f"{level}_name": names.get(level) for level in GEO_LEVELS}, **geo_codes(chain)}
+
+
+# A Fayda ID is held by an active staff record, or by a staff submission that is
+# waiting for approval or is approved and not yet written to the register.
+_FAYDA_REGISTERED_SQL = (
+    f'SELECT "functional_record_id" FROM "public"."{REGISTER_TABLE}" '
+    'WHERE "foundational_id" = :fid AND "record_status" = \'ACTIVE\' AND "internal_record_id"::text <> :own LIMIT 1'
+)
+_FAYDA_SUBMISSION_SQL = (
+    f'SELECT s.application_reference FROM "public"."{INTAKE_TABLE}" f '
+    "JOIN g2p_intake_form_submissions s ON s.submission_id::text = f.submission_id::text "
+    "WHERE f.foundational_id = :fid AND f.internal_record_id::text <> :own "
+    "AND s.draft_status = 'FINAL' AND (s.approval_status = 'PENDING' OR "
+    "(s.approval_status = 'APPROVED' AND s.register_ingest_process_status NOT IN ('PROCESSED', 'FAILED'))) "
+    "ORDER BY s.finalized_at LIMIT 1"
+)
+
+
+async def find_fayda_owner(fayda_id: str, own_record_id: str) -> tuple[str | None, str | None]:
+    """(Staff ID of the active record, reference of another live submission)
+    that already holds this Fayda ID in the Staff register."""
+    from openg2p_fastapi_common.context import dbengine
+
+    params = {"fid": fayda_id, "own": own_record_id or ""}
+    async with dbengine.get().connect() as conn:
+        row = (await conn.execute(text(_FAYDA_REGISTERED_SQL), params)).first()
+        if row is not None:
+            return str(row[0] or "another record"), None
+        reference = (await conn.execute(text(_FAYDA_SUBMISSION_SQL), params)).scalar_one_or_none()
+        return None, (str(reference) if reference else None)
+
+
+def fayda_duplicate_message(fayda_id: str, registered_id: str | None, other_reference: str | None) -> str | None:
+    if registered_id:
+        return (
+            f"Fayda ID {fayda_id} is already registered as {registered_id}. "
+            "Open that record instead of registering the staff member again."
+        )
+    if other_reference:
+        return f"Fayda ID {fayda_id} is already in submission {other_reference}, which is waiting for a decision."
+    return None
 
 
 async def stored_values(record_id: str, fields: list[str]) -> dict:
@@ -153,6 +194,7 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
             self._fit_location(record, sections, context)
             self._validate_required(record, sections, context)
             await self._validate_reports_to(record)
+            await self._check_fayda_unique(record)
             await self._check_email_unique(record)
             self._flatten_location(record)
 
@@ -323,6 +365,18 @@ class G2PRegisterDomainServiceStaff(G2PRegisterDomainService):
             validation_error(f"Reports to: {value} is no longer active in the Staff register. Choose another person.")
         if record_id == str(record.get("internal_record_id") or ""):
             validation_error("Reports to: a person cannot report to themselves. Choose another person.")
+
+    @staticmethod
+    async def _check_fayda_unique(record: dict) -> None:
+        """One staff member per Fayda ID: refuse a Fayda ID another active
+        staff record or another live staff submission already holds."""
+        fayda_id = record.get("foundational_id")
+        if not fayda_id:
+            return
+        registered, other = await find_fayda_owner(str(fayda_id), str(record.get("internal_record_id") or ""))
+        message = fayda_duplicate_message(str(fayda_id), registered, other)
+        if message:
+            validation_error(message)
 
     @staticmethod
     async def _condition_context(record: dict, sections: list) -> dict:

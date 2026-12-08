@@ -1,0 +1,42 @@
+name: Prepare staging release version
+on:
+  pull_request_target:
+    branches: [staging]
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      promotion_pr:
+        description: Open develop-to-staging PR number
+        required: true
+        type: string
+      expected_version:
+        description: Current develop version to increment (N.N.N)
+        required: true
+        type: string
+permissions: {}
+jobs:
+  prepare:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop') ||
+      (github.event_name == 'pull_request_target' &&
+       github.event.pull_request.head.ref == 'develop' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Never run a PR checkout with the release credential.
+          ref: refs/heads/develop
+          persist-credentials: false
+      - name: Prepare the develop patch version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_PR: ${{ github.event.pull_request.number || inputs.promotion_pr }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          OPENED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 ci/release/release_bump.py

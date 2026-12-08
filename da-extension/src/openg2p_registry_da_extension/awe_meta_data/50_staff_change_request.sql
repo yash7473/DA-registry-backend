@@ -8,18 +8,27 @@
 -- skipped: First approval, then Second approval, each completed by any one of
 -- its approvers (mode 'any-n', one decision).
 --
--- The approvers are the same as for a registration (30_approver_rule.sql):
--- Stage 1 = alex.carter or admin, Stage 2 = nina.patel or admin. They make the
--- workflow testable on a fresh stack; an environment's approvers are
--- configured in the AWE admin portal.
+-- Two different people approve a change: Stage 1 = alex.carter, Stage 2 =
+-- nina.patel. Unlike a registration (30_approver_rule.sql), admin is on
+-- neither stage, so no one person can carry a change through alone. These two
+-- are the platform's example users and make the workflow testable on a fresh
+-- stack; they are not an environment's approvers. An environment's approvers
+-- are configured in the AWE admin portal, and what is configured there is
+-- kept: the two rules below are added only to a stage that has no approver
+-- yet, and are never written again.
+--
+-- The policy also sets forbid_self_approval and forbid_repeat_approvers. With
+-- user rules they do not bite in this AWE version (it compares an approver's
+-- username with the requester's subject id and with the display name on a
+-- decision), so the separate approvers above are what keeps it to two people.
 --
 -- Registering a staff member (web form or file import) still uses
 -- registry.intake_form.da: the same two stages as a development agent.
 -- The Staff register names this policy in meta_data/zz-staff/10_staff_register.sql.
--- Ids: policy ...4a40, stages ...4a41 / ...4a42, approver rules ...4a43 to ...4a46.
+-- Ids: policy ...4a40, stages ...4a41 / ...4a42, approver rules ...4a43 and ...4a45.
 WITH v("id","policy_key","version","name","description","status","artifact_type",
        "created_by","forbid_self_approval","forbid_repeat_approvers") AS (VALUES
-    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a40', 'registry.change_request.staff', 1, 'Approval of staff changes', NULL::text, 'active', 'registry.change_request', 'seed', FALSE, FALSE)
+    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a40', 'registry.change_request.staff', 1, 'Approval of staff changes', NULL::text, 'active', 'registry.change_request', 'seed', TRUE, TRUE)
 ),
 inserted AS (
     INSERT INTO "public"."approval_policy" (
@@ -75,15 +84,9 @@ SELECT v."id", v."stage_id", v."rule_type", v."rule_value"::json, v."kind",
        v."required"::boolean, v."created_at"::timestamptz, v."updated_at"::timestamptz
 FROM (VALUES
     ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a43', '7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a41', 'user', '{"user_id": "alex.carter"}', 'approver', 'FALSE', NOW(), NOW()),
-    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a44', '7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a41', 'user', '{"user_id": "admin"}', 'approver', 'FALSE', NOW(), NOW()),
-    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a45', '7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a42', 'user', '{"user_id": "nina.patel"}', 'approver', 'FALSE', NOW(), NOW()),
-    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a46', '7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a42', 'user', '{"user_id": "admin"}', 'approver', 'FALSE', NOW(), NOW())
+    ('7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a45', '7a2d3e9f-5b8c-4d4f-8e3a-9c6b2f8d4a42', 'user', '{"user_id": "nina.patel"}', 'approver', 'FALSE', NOW(), NOW())
 ) AS v("id","stage_id","rule_type","rule_value","kind","required","created_at","updated_at")
 WHERE EXISTS (SELECT 1 FROM "public"."approval_stage" s WHERE s.id = v."stage_id")
-ON CONFLICT ("id") DO UPDATE SET
-    "stage_id"   = EXCLUDED."stage_id",
-    "rule_type"  = EXCLUDED."rule_type",
-    "rule_value" = EXCLUDED."rule_value",
-    "kind"       = EXCLUDED."kind",
-    "required"   = EXCLUDED."required",
-    "updated_at" = NOW();
+  -- only a stage that has no approver yet: an environment's own approvers are not added to or replaced
+  AND NOT EXISTS (SELECT 1 FROM "public"."approver_rule" r WHERE r."stage_id" = v."stage_id")
+ON CONFLICT ("id") DO NOTHING;

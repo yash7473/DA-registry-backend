@@ -11,10 +11,14 @@ the git log and the pull requests.
 - A second register, **Staff** (staff of the Ministry of Agriculture and the bureaus), beside the DA register and
   apart from it: its own tables, form, rules, list and file import, and a Staff ID (`STAFF-` and 10 digits). The form
   asks for the Department and the Designation, from two new Master Data lists (`STAFF_DEPARTMENT`, `STAFF_POSITION`).
-  Needs, before it is used on a cluster: those lists in the pinned openg2p-data, and the ID type `staff` in the ID
-  generator (`registry.idgenerator` of the chart). See "The Staff register" in the README.
-- A change to a staff member is approved in two stages (`registry.change_request.staff`), by the approvers of a
-  registration. A change to a development agent is applied without an approval, as before.
+  Needs, before it is used on a cluster: those two lists in the cluster's Master Data (they are in openg2p-data since
+  its PR #92). See "The Staff register" in the README.
+- A change to a staff member is approved in two stages (`registry.change_request.staff`) by two different people
+  (`alex.carter`, then `nina.patel`; `admin` is on neither stage). The seed adds these two only to a stage that has no
+  approver, so an environment's own approvers are kept. A change to a development agent is applied without an
+  approval, as before.
+- One staff member per Fayda ID, checked on every save, with a unique index on the active records.
+- The chart pin moves to `openg2p-da-registry` 1.0.0-dev.24, whose ID generator issues IDs of type `staff`.
 - `import-templates/Staff_Import_Template.xlsx` and `.csv`.
 - One email, one person, across the DA and the Staff registers: a record is refused when its email already belongs to
   an active record of either register or to a submission waiting for approval, on the web form, a file import, the DA
